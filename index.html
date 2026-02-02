@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>AI Music Generator - Kie.ai</title>
+  <style>
+    :root { --bg: #0f172a; --text: #e2e8f0; --accent: #6366f1; --card: #1e293b; --border: #334155; }
+    body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 2rem 1rem; }
+    h1 { margin: 0 0 2rem; font-size: 2.2rem; text-align: center; color: var(--accent); }
+    .container { width: 100%; max-width: 600px; background: var(--card); padding: 2rem; border-radius: 12px; border: 1px solid var(--border); box-shadow: 0 10px 30px rgba(0,0,0,0.4); }
+    label { display: block; margin: 1.2rem 0 0.4rem; font-weight: 500; }
+    input, textarea, select { width: 100%; padding: 0.8rem; border: 1px solid var(--border); border-radius: 6px; background: #0f172a; color: var(--text); font-size: 1rem; }
+    textarea { min-height: 100px; resize: vertical; }
+    button { margin-top: 1.5rem; width: 100%; padding: 1rem; background: var(--accent); color: white; border: none; border-radius: 8px; font-size: 1.1rem; cursor: pointer; transition: background 0.2s; }
+    button:hover { background: #4f46e5; }
+    button:disabled { background: #475569; cursor: not-allowed; }
+    #status { margin-top: 1.5rem; padding: 1rem; border-radius: 8px; background: #1e293b; min-height: 80px; white-space: pre-wrap; }
+    #player-container { margin-top: 1.5rem; text-align: center; }
+    audio { width: 100%; margin-top: 0.5rem; }
+    .hidden { display: none; }
+    footer { margin-top: auto; padding: 2rem 0; text-align: center; font-size: 0.9rem; opacity: 0.7; }
+  </style>
+</head>
+<body>
+  <h1>AI Music Generator<br><small>Powered by Kie.ai (Suno API)</small></h1>
+  <div class="container">
+    <form id="musicForm">
+      <label for="prompt">Prompt / Deskripsi Lagu:</label>
+      <textarea id="prompt" required placeholder="Contoh: A calm and relaxing piano track with soft melodies"></textarea>
+
+      <label for="style">Style / Genre:</label>
+      <input type="text" id="style" value="Classical" required>
+
+      <label for="title">Judul Lagu:</label>
+      <input type="text" id="title" value="Peaceful Piano Meditation" required>
+
+      <label for="model">Model:</label>
+      <select id="model">
+        <option value="V5" selected>V5 (Terbaik, hingga 8 menit)</option>
+        <option value="V4_5">V4.5</option>
+        <option value="V4_5PLUS">V4.5 Plus</option>
+        <option value="V4_5ALL">V4.5 All</option>
+        <option value="V4">V4</option>
+      </select>
+
+      <label for="instrumental">Instrumental (tanpa vokal)?</label>
+      <input type="checkbox" id="instrumental" checked>
+
+      <button type="submit" id="generateBtn">Generate Music</button>
+    </form>
+
+    <div id="status">Status: Siap. Isi form lalu generate.</div>
+    <div id="player-container" class="hidden">
+      <p><strong>Lagu Selesai!</strong></p>
+      <audio id="audio-player" controls></audio>
+      <a id="download-link" href="#" download>Download MP3</a>
+    </div>
+  </div>
+
+  <footer>Deploy di Netlify • API dari <a href="https://kie.ai" target="_blank" style="color:#a5b4fc">kie.ai</a></footer>
+
+  <script>
+    const form = document.getElementById('musicForm');
+    const statusDiv = document.getElementById('status');
+    const playerContainer = document.getElementById('player-container');
+    const audioPlayer = document.getElementById('audio-player');
+    const downloadLink = document.getElementById('download-link');
+    const generateBtn = document.getElementById('generateBtn');
+
+    let pollingInterval = null;
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      generateBtn.disabled = true;
+      statusDiv.textContent = 'Mengirim request... (20-90 detik biasanya)';
+      playerContainer.classList.add('hidden');
+
+      const payload = {
+        prompt: document.getElementById('prompt').value.trim(),
+        style: document.getElementById('style').value.trim(),
+        title: document.getElementById('title').value.trim(),
+        model: document.getElementById('model').value,
+        instrumental: document.getElementById('instrumental').checked,
+        customMode: true,
+        callBackUrl: 'https://YOUR-SITE.netlify.app/.netlify/functions/callback',  // GANTI DENGAN URL NETLIFY KAMU SETELAH DEPLOY!
+        negativeTags: 'noisy, aggressive, heavy metal, fast tempo',
+        styleWeight: 0.75,
+        weirdnessConstraint: 0.4,
+        audioWeight: 0.8
+      };
+
+      try {
+        const res = await fetch('/.netlify/functions/generate-music', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+
+        if (!res.ok || !data.success) throw new Error(data.error || 'Gagal');
+
+        const taskId = data.taskId;
+        statusDiv.textContent = `Task dimulai! ID: ${taskId}\nPolling setiap 20 detik...`;
+
+        startPolling(taskId);
+      } catch (err) {
+        statusDiv.textContent = `Error: ${err.message}`;
+        generateBtn.disabled = false;
+      }
+    });
+
+    function startPolling(taskId) {
+      if (pollingInterval) clearInterval(pollingInterval);
+      pollingInterval = setInterval(async () => {
+        try {
+          const res = await fetch(`/.netlify/functions/get-music-status?taskId=${taskId}`);
+          const data = await res.json();
+
+          if (!res.ok) throw new Error(data.error || 'Gagal cek status');
+
+          statusDiv.textContent = data.message || `Status: ${data.status}`;
+
+          if (data.status === 'SUCCESS' && data.audioUrl) {
+            clearInterval(pollingInterval);
+            statusDiv.textContent += '\nSelesai!';
+            audioPlayer.src = data.audioUrl;
+            downloadLink.href = data.audioUrl;
+            playerContainer.classList.remove('hidden');
+            audioPlayer.play().catch(() => {});
+            generateBtn.disabled = false;
+          }
+        } catch (err) {
+          statusDiv.textContent += `\nPolling error: ${err.message}`;
+        }
+      }, 20000);
+    }
+  </script>
+</body>
+</html>
